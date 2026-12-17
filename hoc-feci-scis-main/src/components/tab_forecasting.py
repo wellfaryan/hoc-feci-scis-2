@@ -7,6 +7,7 @@ from src.business_logic.forecaster import generate_baseline_and_seasonal_forecas
 from src.business_logic.calendar_engine import (
     generate_ramadan_calendar,
     validate_ramadan_coverage,
+    validate_seasonal_calendar,
 )
 from src.utils.performance import track_performance
 from src.config.settings import (
@@ -107,8 +108,8 @@ def render_seasonal_calendar_section() -> None:
                 st.session_state["seasonal_calendar_df"] = _get_empty_seasonal_calendar()
                 st.rerun(scope="fragment")
 
-def render_auto_ramadan_calendar() -> None:
 
+def render_auto_ramadan_calendar() -> None:
     st.subheader("Automatic Ramadan Calendar")
 
     default_periods = pd.DataFrame({
@@ -175,33 +176,21 @@ def render_auto_ramadan_calendar() -> None:
                 post_ramadan_days=int(post_days),
             )
 
-            st.session_state["ramadan_periods"] = (
-                periods.copy()
-            )
+            st.session_state["ramadan_periods"] = periods.copy()
+            st.session_state["seasonal_calendar_df"] = calendar
+            st.session_state.pop("candidate_result", None)
 
-            st.session_state["seasonal_calendar_df"] = (
-                calendar
-            )
-
-            st.session_state.pop(
-                "candidate_result", None
-            )
-
-            st.success(
-                "Ramadan calendar generated successfully."
-            )
+            st.success("Ramadan calendar generated successfully.")
 
         except ValueError as exc:
             st.error(str(exc))
 
-    calendar = st.session_state.get(
-        "seasonal_calendar_df"
-    )
+    calendar = st.session_state.get("seasonal_calendar_df")
 
     if calendar is not None and not calendar.empty:
         st.dataframe(
             calendar,
-            use_container_width=True,
+            width="stretch",
         )
 
         st.caption(
@@ -301,7 +290,6 @@ def render_tab_forecasting() -> None:
             help="Performs leak-free rolling-origin backtesting across calendar tags, Ramadan phases, brands, warehouses, and months.",
         )
 
-
     st.markdown(
         "### 4-Phase Ramadan & Idul Fitri Seasonal Calendar "
         "(`BR-07`, `BR-08`)"
@@ -331,7 +319,6 @@ def render_tab_forecasting() -> None:
 
     if calendar_mode == "Automatic Ramadan Calendar":
         render_auto_ramadan_calendar()
-
     else:
         render_seasonal_calendar_section()
 
@@ -339,7 +326,6 @@ def render_tab_forecasting() -> None:
         "seasonal_calendar_df",
         _get_empty_seasonal_calendar(),
     )
-
 
     with st.expander("Advisory Open-Source Market Benchmark Assistant (`BR-09`)", expanded=False):
         st.caption(
@@ -350,130 +336,7 @@ def render_tab_forecasting() -> None:
 
     with st.expander("Calibrated Candidate — independent backtest"):
         from src.business_logic.calibrated_forecaster import run_candidate, metrics
+
         window = st.selectbox("Candidate normal-day window", [60, 90, 120], index=1)
         st.caption("Candidate assumes missing rows after launch are zero on complete extract dates. Existing engine remains unchanged.")
-        if st.button("Run Candidate & Compare (6 x 28 days)"):
-            with st.spinner("Running independent holdout folds..."):
-                candidate, bt, cells = run_candidate(df_active, edited_cal, int(horizon_days), int(payday_start), int(payday_end), window, training_window, float(recency_weight))
-                st.session_state["candidate_result"] = (candidate, bt, cells)
-        if "candidate_result" in st.session_state:
-            candidate, bt, cells = st.session_state["candidate_result"]
-            st.dataframe(pd.DataFrame([{"Model": k, **metrics(g)} for k,g in bt.groupby("Model")]))
-            st.dataframe(pd.DataFrame([{"Model": k[0], "Phase": k[1], "Tag": k[2], **metrics(g)} for k,g in bt.groupby(["Model", "Seasonal_Phase", "Calendar_Tag"])]))
-            st.dataframe(cells)
-            st.download_button("Download candidate forecast", candidate.daily_forecast.to_csv(index=False), "candidate_forecast.csv", "text/csv")
-            st.caption("Candidate is diagnostic only; no automatic replacement of downstream forecast.")
-
-    if st.button("Run Baseline & Seasonal Forecast Engine", type="primary"):
-        with st.spinner("Running forecasting pipeline on active entities..."):
-                from src.business_logic.calendar_engine import (
-                validate_seasonal_calendar,
-            )
-
-            try:
-                validate_seasonal_calendar(edited_cal)
-
-                validate_ramadan_coverage(
-                    seasonal_calendar_df=edited_cal,
-                    required_years=[2025, 2026, 2027],
-                )
-            res = generate_baseline_and_seasonal_forecast(
-                df_active=df_active,
-                seasonal_calendar_df=edited_cal,
-                horizon_days=int(horizon_days),
-                training_window=training_window,
-                recency_weight=float(recency_weight),
-                payday_start=int(payday_start),
-                payday_end=int(payday_end),
-                batch_by_warehouse=bool(batch_by_warehouse),
-                engine_mode=engine_mode,
-                timesfm_context_length=int(timesfm_context_length),
-                timesfm_batch_size=int(timesfm_batch_size),
-                run_rolling_backtest=bool(run_rolling_backtest),
-            )
-            st.session_state["forecast_output"] = res
-
-    res = st.session_state.get("forecast_output")
-    if res is not None:
-        # Display TimesFM diagnostics & fallback status if TimesFM was requested
-        diag = getattr(res, "timesfm_diagnostics", None)
-        if diag is not None and diag.requested:
-            if diag.used_fallback:
-                st.warning(
-                    f"TimesFM 2.5 fallback triggered — Existing Engine remains active. "
-                    f"Reason: {diag.fallback_reason}"
-                )
-            else:
-                st.success(
-                    f"TimesFM 2.5 ({diag.checkpoint_id}) executed on {diag.device.upper()} | "
-                    f"Series: {diag.series_count} | Load: {diag.load_time_sec}s | "
-                    f"Inference: {diag.inference_time_sec}s | Active Output: {res.engine_used}"
-                )
-
-        k1, k2, k3 = st.columns(3)
-        k1.metric("Backtest Overall WAPE", f"{res.overall_wape:.2f}%")
-        k2.metric("Backtest Overall MAPE", f"{res.overall_mape:.2f}%")
-        k3.metric("Cold-Start Pairs (<30 Days, BR-05)", f"{len(res.cold_start_pairs)}")
-
-        if res.cold_start_pairs:
-            st.info(
-                f"Active pairs excluded from ML baseline due to <30 actual days (`BR-05`): "
-                f"{res.cold_start_pairs}. Add manual projections in Tab 3."
-            )
-
-        col_m1, col_m2 = st.columns(2)
-        with col_m1:
-            st.markdown("**Learned Seasonal Phase Multipliers (Active History)**")
-            st.dataframe(
-                pd.DataFrame(
-                    [{"Phase": k, "Multiplier": v} for k, v in res.phase_multipliers.items()]
-                ),
-                width="stretch",
-            )
-        with col_m2:
-            st.markdown("**Warehouse Backtest Accuracy**")
-            st.dataframe(res.warehouse_metrics, width="stretch")
-
-        # Shadow Mode comparison summary
-        shadow_df = getattr(res, "shadow_forecast", None)
-        if shadow_df is not None and not shadow_df.empty and not res.daily_forecast.empty:
-            with st.expander("Shadow Mode Forecast Volume Comparison (Authoritative vs Shadow)", expanded=True):
-                auth_daily = (
-                    res.daily_forecast.groupby("Date", as_index=False)["Total_Forecast_Orders"]
-                    .sum()
-                    .rename(columns={"Total_Forecast_Orders": "Authoritative_Orders"})
-                )
-                shad_daily = (
-                    shadow_df.groupby("Date", as_index=False)["Total_Forecast_Orders"]
-                    .sum()
-                    .rename(columns={"Total_Forecast_Orders": "Shadow_Orders"})
-                )
-                comp_daily = auth_daily.merge(shad_daily, on="Date", how="outer").fillna(0)
-                comp_daily["Diff_Orders"] = comp_daily["Shadow_Orders"] - comp_daily["Authoritative_Orders"]
-                st.dataframe(comp_daily, width="stretch")
-
-        # Rolling-Origin Backtest Report
-        eval_rep = getattr(res, "evaluation_report", None)
-        if eval_rep is not None and not eval_rep.overall_summary.empty:
-            with st.expander("Rolling-Origin Backtest Evaluation (Existing vs TimesFM 2.5)", expanded=True):
-                st.markdown("**Overall Accuracy & Bias**")
-                st.dataframe(eval_rep.overall_summary, width="stretch")
-
-                c_ev1, c_ev2 = st.columns(2)
-                with c_ev1:
-                    st.markdown("**By Calendar Tag (Normal, Payday, Double Day)**")
-                    st.dataframe(eval_rep.calendar_tag_metrics, width="stretch")
-                with c_ev2:
-                    st.markdown("**By Ramadan Phase**")
-                    st.dataframe(eval_rep.ramadan_phase_metrics, width="stretch")
-
-                c_ev3, c_ev4 = st.columns(2)
-                with c_ev3:
-                    st.markdown("**By Warehouse**")
-                    st.dataframe(eval_rep.warehouse_metrics, width="stretch")
-                with c_ev4:
-                    st.markdown("**By Customer / Brand**")
-                    st.dataframe(eval_rep.customer_metrics, width="stretch")
-
-                st.markdown("**Monthly Aggregate Accuracy**")
-                st.dataframe(eval_rep.monthly_metrics, width="stretch")
+        if st.button("Run Candidate & Compare (
