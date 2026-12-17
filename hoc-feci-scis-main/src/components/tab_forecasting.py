@@ -6,6 +6,8 @@ import streamlit as st
 from src.business_logic.forecaster import generate_baseline_and_seasonal_forecast
 from src.business_logic.calendar_engine import (
     generate_ramadan_calendar,
+    validate_ramadan_coverage,
+)
 from src.utils.performance import track_performance
 from src.config.settings import (
     DEFAULT_FORECAST_ENGINE,
@@ -105,6 +107,109 @@ def render_seasonal_calendar_section() -> None:
                 st.session_state["seasonal_calendar_df"] = _get_empty_seasonal_calendar()
                 st.rerun(scope="fragment")
 
+def render_auto_ramadan_calendar() -> None:
+
+    st.subheader("Automatic Ramadan Calendar")
+
+    default_periods = pd.DataFrame({
+        "year": [2025, 2026, 2027],
+        "ramadan_start": [None, None, None],
+        "eid_start": [None, None, None],
+    })
+
+    periods = st.data_editor(
+        st.session_state.get(
+            "ramadan_periods",
+            default_periods,
+        ),
+        num_rows="dynamic",
+        column_config={
+            "year": st.column_config.NumberColumn(
+                "Year",
+                format="%d",
+            ),
+            "ramadan_start": st.column_config.DateColumn(
+                "Ramadan Start",
+                format="YYYY-MM-DD",
+            ),
+            "eid_start": st.column_config.DateColumn(
+                "Idul Fitri Start",
+                format="YYYY-MM-DD",
+            ),
+        },
+        key="auto_ramadan_period_editor",
+    )
+
+    c1, c2, c3 = st.columns(3)
+
+    pre_days = c1.number_input(
+        "Pra-Ramadan Days",
+        min_value=1,
+        max_value=60,
+        value=14,
+    )
+
+    cutoff_days = c2.number_input(
+        "Idul Fitri Cut-Off Days",
+        min_value=1,
+        max_value=28,
+        value=7,
+    )
+
+    post_days = c3.number_input(
+        "Pasca-Ramadan Days",
+        min_value=1,
+        max_value=60,
+        value=14,
+    )
+
+    if st.button(
+        "Generate Ramadan Calendar",
+        type="primary",
+    ):
+        try:
+            calendar = generate_ramadan_calendar(
+                ramadan_periods=periods,
+                pre_ramadan_days=int(pre_days),
+                cutoff_days=int(cutoff_days),
+                post_ramadan_days=int(post_days),
+            )
+
+            st.session_state["ramadan_periods"] = (
+                periods.copy()
+            )
+
+            st.session_state["seasonal_calendar_df"] = (
+                calendar
+            )
+
+            st.session_state.pop(
+                "candidate_result", None
+            )
+
+            st.success(
+                "Ramadan calendar generated successfully."
+            )
+
+        except ValueError as exc:
+            st.error(str(exc))
+
+    calendar = st.session_state.get(
+        "seasonal_calendar_df"
+    )
+
+    if calendar is not None and not calendar.empty:
+        st.dataframe(
+            calendar,
+            use_container_width=True,
+        )
+
+        st.caption(
+            "Seasonal multipliers are learned from "
+            "historical orders. Manual adjustment "
+            "defaults to zero."
+        )
+
 
 def render_tab_forecasting() -> None:
     st.subheader("2. Baseline & 4-Phase Ramadan Seasonal Forecasting Engine")
@@ -196,15 +301,45 @@ def render_tab_forecasting() -> None:
             help="Performs leak-free rolling-origin backtesting across calendar tags, Ramadan phases, brands, warehouses, and months.",
         )
 
-    st.markdown("### 4-Phase Ramadan & Idul Fitri Seasonal Calendar (`BR-07`, `BR-08`)")
+
+    st.markdown(
+        "### 4-Phase Ramadan & Idul Fitri Seasonal Calendar "
+        "(`BR-07`, `BR-08`)"
+    )
+
     st.caption(
-        "When `Double Day` or `Payday` falls inside a Ramadan phase, campaign uplift multiplies "
-        "on top of the Ramadan-Adjusted Base rather than a Normal Day baseline."
+        "Seasonal and campaign multipliers are learned "
+        "from historical demand when using "
+        "Calibrated Candidate."
     )
-    render_seasonal_calendar_section()
+
+    calendar_mode = st.radio(
+        "Seasonal Calendar Mode",
+        options=[
+            "Automatic Ramadan Calendar",
+            "Manual Configuration",
+        ],
+        index=0,
+        horizontal=True,
+        key="seasonal_calendar_mode",
+        help=(
+            "Automatic mode generates Ramadan phases "
+            "from Ramadan and Idul Fitri dates. "
+            "Manual adjustment defaults to zero."
+        ),
+    )
+
+    if calendar_mode == "Automatic Ramadan Calendar":
+        render_auto_ramadan_calendar()
+
+    else:
+        render_seasonal_calendar_section()
+
     edited_cal = st.session_state.get(
-        "seasonal_calendar_df", _get_empty_seasonal_calendar()
+        "seasonal_calendar_df",
+        _get_empty_seasonal_calendar(),
     )
+
 
     with st.expander("Advisory Open-Source Market Benchmark Assistant (`BR-09`)", expanded=False):
         st.caption(
@@ -231,6 +366,17 @@ def render_tab_forecasting() -> None:
 
     if st.button("Run Baseline & Seasonal Forecast Engine", type="primary"):
         with st.spinner("Running forecasting pipeline on active entities..."):
+                from src.business_logic.calendar_engine import (
+                validate_seasonal_calendar,
+            )
+
+            try:
+                validate_seasonal_calendar(edited_cal)
+
+                validate_ramadan_coverage(
+                    seasonal_calendar_df=edited_cal,
+                    required_years=[2025, 2026, 2027],
+                )
             res = generate_baseline_and_seasonal_forecast(
                 df_active=df_active,
                 seasonal_calendar_df=edited_cal,
