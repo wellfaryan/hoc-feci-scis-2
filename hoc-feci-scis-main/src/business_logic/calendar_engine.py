@@ -105,10 +105,14 @@ def generate_ramadan_calendar(
 
         for phase, phase_start, phase_end in phase_ranges:
             rows.append({
+                "year": start.year,
                 "seasonal_phase": phase,
                 "start_date": phase_start.date(),
                 "end_date": phase_end.date(),
                 "manual_uplift_adj_pct": 0.0,
+                "market_benchmark_note": (
+                    "Automatic Historical Learning"
+                ),
             })
 
     calendar = pd.DataFrame(rows).sort_values(
