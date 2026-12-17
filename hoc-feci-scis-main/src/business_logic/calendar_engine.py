@@ -5,131 +5,6 @@ import pandas as pd
 from src.config.settings import DEFAULT_PAYDAY_END, DEFAULT_PAYDAY_START
 
 
-def generate_ramadan_calendar(
-    ramadan_periods: pd.DataFrame,
-    pre_ramadan_days: int = 14,
-    cutoff_days: int = 7,
-    post_ramadan_days: int = 14,
-) -> pd.DataFrame:
-    """
-    Generate seasonal phases from Ramadan and Eid dates.
-
-    Manual uplift defaults to zero because seasonal
-    multipliers are learned from historical orders.
-    """
-
-    required_cols = {
-        "ramadan_start",
-        "eid_start",
-    }
-
-    if ramadan_periods is None or ramadan_periods.empty:
-        raise ValueError(
-            "Ramadan period configuration is required."
-        )
-
-    if not required_cols.issubset(ramadan_periods.columns):
-        raise ValueError(
-            f"Required columns: {sorted(required_cols)}"
-        )
-
-    if min(
-        pre_ramadan_days,
-        cutoff_days,
-        post_ramadan_days,
-    ) < 1:
-        raise ValueError(
-            "Phase durations must be positive."
-        )
-
-    periods = ramadan_periods.copy()
-
-    for col in required_cols:
-        periods[col] = pd.to_datetime(
-            periods[col],
-            errors="coerce",
-        ).dt.normalize()
-
-    if periods[list(required_cols)].isna().any().any():
-        raise ValueError("Invalid Ramadan or Eid date.")
-
-    rows = []
-
-    for row in periods.itertuples(index=False):
-
-        start = row.ramadan_start
-        eid = row.eid_start
-
-        ramadan_duration = (eid - start).days
-
-        if ramadan_duration not in (29, 30):
-            raise ValueError(
-                "Ramadan duration must be 29 or 30 days."
-            )
-
-        cutoff_start = eid - pd.Timedelta(
-            days=cutoff_days
-        )
-
-        if cutoff_start <= start:
-            raise ValueError(
-                "Cut-off overlaps entire Ramadan phase."
-            )
-
-        phase_ranges = [
-            (
-                "Pra-Ramadan",
-                start - pd.Timedelta(
-                    days=pre_ramadan_days
-                ),
-                start - pd.Timedelta(days=1),
-            ),
-            (
-                "Ramadan",
-                start,
-                cutoff_start - pd.Timedelta(days=1),
-            ),
-            (
-                "Idul Fitri Cut-Off",
-                cutoff_start,
-                eid - pd.Timedelta(days=1),
-            ),
-            (
-                "Pasca-Ramadan",
-                eid,
-                eid + pd.Timedelta(
-                    days=post_ramadan_days - 1
-                ),
-            ),
-        ]
-
-        for phase, phase_start, phase_end in phase_ranges:
-            rows.append({
-                "year": start.year,
-                "seasonal_phase": phase,
-                "start_date": phase_start.date(),
-                "end_date": phase_end.date(),
-                "manual_uplift_adj_pct": 0.0,
-                "market_benchmark_note": (
-                    "Automatic Historical Learning"
-                ),
-            })
-
-    calendar = pd.DataFrame(rows).sort_values(
-        "start_date"
-    ).reset_index(drop=True)
-
-    starts = pd.to_datetime(calendar["start_date"])
-    ends = pd.to_datetime(calendar["end_date"])
-
-    if (starts <= ends.shift(1)).any():
-        raise ValueError(
-            "Overlapping Ramadan calendar phases."
-        )
-
-    return calendar
-
-
 def classify_gregorian_tag(
     dates: pd.Series,
     payday_start: int = DEFAULT_PAYDAY_START,
@@ -177,3 +52,58 @@ def map_ramadan_phases(
         manual_adj.loc[mask] = adj_val
 
     return phases, manual_adj
+
+def validate_seasonal_calendar(cal, required_years=()):
+    """Validate explicit business calendar; no inferred religious dates."""
+    from src.config.settings import RAMADAN_PHASES
+    if cal is None or cal.empty:
+        if required_years:
+            raise ValueError("Seasonal calendar required for years: " + str(list(required_years)))
+        return
+    required = {"start_date", "end_date", "seasonal_phase"}
+    if not required.issubset(cal.columns):
+        raise ValueError("Missing seasonal calendar columns")
+    c = cal.copy()
+    c["start"] = pd.to_datetime(c.start_date, errors="coerce").dt.normalize()
+    c["end"] = pd.to_datetime(c.end_date, errors="coerce").dt.normalize()
+    if c[["start", "end"]].isna().any().any() or (c.start > c.end).any():
+        raise ValueError("Invalid seasonal calendar dates")
+    if not c.seasonal_phase.isin(RAMADAN_PHASES).all():
+        raise ValueError("Unknown seasonal phase")
+    c = c.sort_values("start")
+    if (c.start <= c.end.cummax().shift()).any():
+        raise ValueError("Overlapping seasonal phases")
+    for year in required_years:
+        rows = c[c.start.dt.year.eq(year)]
+        if not set(RAMADAN_PHASES).issubset(set(rows.seasonal_phase)):
+            raise ValueError(f"Incomplete four-phase calendar for {year}")
+
+
+def generate_ramadan_calendar(periods, pre_days=14, cutoff_days=7, post_days=14):
+    if periods.empty or min(pre_days, cutoff_days, post_days) < 1:
+        raise ValueError("Enter Ramadan dates and positive phase durations.")
+    rows = []
+    for row in periods.itertuples(index=False):
+        start = pd.to_datetime(row.ramadan_start, errors="coerce")
+        eid = pd.to_datetime(row.eid_start, errors="coerce")
+        if pd.isna(start) or pd.isna(eid):
+            raise ValueError(f"Missing Ramadan/Eid dates for {row.year}")
+        start, eid = start.normalize(), eid.normalize()
+        if start.year != int(row.year) or (eid-start).days not in (29, 30):
+            raise ValueError(f"Invalid Ramadan period for {row.year}")
+        cut = eid - pd.Timedelta(days=cutoff_days)
+        if cut <= start:
+            raise ValueError("Cut-off consumes Ramadan phase")
+        day = pd.Timedelta(days=1)
+        for phase, a, b in [
+            ("Pra-Ramadan", start-pd.Timedelta(days=pre_days), start-day),
+            ("Ramadan", start, cut-day),
+            ("Idul Fitri Cut-Off", cut, eid-day),
+            ("Pasca-Ramadan", eid, eid+pd.Timedelta(days=post_days)-day),
+        ]:
+            rows.append(dict(year=int(row.year), seasonal_phase=phase,
+                start_date=a.date(), end_date=b.date(), manual_uplift_adj_pct=0.0,
+                market_benchmark_note="Automatic Historical Learning"))
+    cal = pd.DataFrame(rows).sort_values("start_date").reset_index(drop=True)
+    validate_seasonal_calendar(cal)
+    return cal
