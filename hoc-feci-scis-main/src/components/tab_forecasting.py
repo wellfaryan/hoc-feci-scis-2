@@ -148,7 +148,7 @@ def render_tab_forecasting() -> None:
         "Payday Start Day", min_value=1, max_value=31, value=DEFAULT_PAYDAY_START
     )
     payday_end = st.number_input(
-        "Payday End Day", min_value=1, max_value=28, value=DEFAULT_PAYDAY_END
+        "Payday End Day", min_value=1, max_value=31, value=DEFAULT_PAYDAY_END
     )
 
     st.session_state["payday_start"] = int(payday_start)
@@ -210,6 +210,22 @@ def render_tab_forecasting() -> None:
             "apply desired adjustments explicitly in `manual_uplift_adj_pct` above."
         )
         st.dataframe(get_advisory_market_benchmarks(), width="stretch")
+
+    with st.expander("Calibrated Candidate — independent backtest"):
+        from src.business_logic.calibrated_forecaster import run_candidate, metrics
+        window = st.selectbox("Candidate normal-day window", [60, 90, 120], index=1)
+        st.caption("Candidate assumes missing rows after launch are zero on complete extract dates. Existing engine remains unchanged.")
+        if st.button("Run Candidate & Compare (6 x 28 days)"):
+            with st.spinner("Running independent holdout folds..."):
+                candidate, bt, cells = run_candidate(df_active, edited_cal, int(horizon_days), int(payday_start), int(payday_end), window, training_window, float(recency_weight))
+                st.session_state["candidate_result"] = (candidate, bt, cells)
+        if "candidate_result" in st.session_state:
+            candidate, bt, cells = st.session_state["candidate_result"]
+            st.dataframe(pd.DataFrame([{"Model": k, **metrics(g)} for k,g in bt.groupby("Model")]))
+            st.dataframe(pd.DataFrame([{"Model": k[0], "Phase": k[1], "Tag": k[2], **metrics(g)} for k,g in bt.groupby(["Model", "Seasonal_Phase", "Calendar_Tag"])]))
+            st.dataframe(cells)
+            st.download_button("Download candidate forecast", candidate.daily_forecast.to_csv(index=False), "candidate_forecast.csv", "text/csv")
+            st.caption("Candidate is diagnostic only; no automatic replacement of downstream forecast.")
 
     if st.button("Run Baseline & Seasonal Forecast Engine", type="primary"):
         with st.spinner("Running forecasting pipeline on active entities..."):
