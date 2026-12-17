@@ -1,4 +1,4 @@
-# Order & Operational Demand Forecasting Mini App (v1.4)
+# Order & Operational Demand Forecasting Mini App (v1.3)
 
 Interactive Python/Streamlit application for end-to-end e-commerce and fulfillment demand planning, `Warehouse × Brand` Active/Non-Active governance, 4-phase Ramadan & Gregorian calendar overlap modeling, ad-hoc scenario simulation, and downstream Manpower, 5-Component COGS, and Courier allocation.
 
