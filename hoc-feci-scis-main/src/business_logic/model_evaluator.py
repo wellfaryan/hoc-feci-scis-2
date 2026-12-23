@@ -163,7 +163,7 @@ def run_rolling_origin_backtest(
     training_window: str = "24-Month Recency Weighted",
     recency_weight: float = 3.0,
     payday_start: int = 25,
-    payday_end: int = 2,
+    payday_end: int = 27,
     timesfm_context_length: int = 512,
     timesfm_batch_size: int = 32,
 ) -> EvaluationReport:

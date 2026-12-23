@@ -42,12 +42,12 @@ class ForecastOutput:
 
 def _compute_error_metrics(actual: np.ndarray, pred: np.ndarray) -> tuple[float, float]:
     total_actual = float(np.sum(actual))
-    wape = float(np.sum(np.abs(actual - pred)) / total_actual * 100.0) if total_actual > 0 else 0.0
+    wape = float(np.sum(np.abs(actual - pred)) / total_actual * 100.0) if total_actual > 0 else float("nan")
     non_zero = actual > 0
     mape = (
         float(np.mean(np.abs((actual[non_zero] - pred[non_zero]) / actual[non_zero])) * 100.0)
         if np.any(non_zero)
-        else 0.0
+        else float("nan")
     )
     return round(wape, 2), round(mape, 2)
 
@@ -99,7 +99,7 @@ def generate_baseline_and_seasonal_forecast(
     training_window: str = "24-Month Recency Weighted",
     recency_weight: float = DEFAULT_RECENCY_WEIGHT,
     payday_start: int = 25,
-    payday_end: int = 2,
+    payday_end: int = 27,
     batch_by_warehouse: bool = True,
     engine_mode: str = DEFAULT_FORECAST_ENGINE,
     timesfm_context_length: int = TIMESFM_DEFAULT_CONTEXT_LENGTH,
@@ -305,32 +305,10 @@ def generate_baseline_and_seasonal_forecast(
     trend_df = pd.DataFrame(trend_rows, columns=["warehouse", "brand", "channel", "trend_rate"])
     trend_df["trend_rate"] = trend_df["trend_rate"].astype(np.float32)
 
-    # Backtest evaluation on last 30 days (or available window)
-    bt_start = max_hist_date - pd.Timedelta(days=min(29, len(all_dates) - 1))
-    bt_panel = panel.loc[panel["date"] >= bt_start].merge(
-        dow_stats,
-        on=["warehouse", "brand", "channel", "dow"],
-        how="left",
-    )
-    bt_panel["bt_pred"] = (
-        bt_panel["dow_base_rate"]
-        * bt_panel["hist_phase_mult"]
-        * bt_panel["hist_event_mult"]
-    ).astype(np.float32)
-
-    overall_wape, overall_mape = _compute_error_metrics(
-        bt_panel["total_order"].values, bt_panel["bt_pred"].values
-    )
-
-    wh_metric_rows = []
-    for wh, w_grp in bt_panel.groupby("warehouse", observed=True):
-        w_wape, w_mape = _compute_error_metrics(
-            w_grp["total_order"].values, w_grp["bt_pred"].values
-        )
-        wh_metric_rows.append({"Warehouse": str(wh), "WAPE_Pct": w_wape, "MAPE_Pct": w_mape})
-    wh_metrics_df = pd.DataFrame(wh_metric_rows)
-
-    del panel, bt_panel
+    # In-sample fit is not an out-of-sample accuracy estimate.
+    overall_wape = overall_mape = float("nan")
+    wh_metrics_df = pd.DataFrame(columns=["Warehouse", "WAPE_Pct", "MAPE_Pct"])
+    del panel
     gc.collect()
 
     # 4. Generate Future Daily Forecast Grid (batched by warehouse when enabled to prevent OOM)

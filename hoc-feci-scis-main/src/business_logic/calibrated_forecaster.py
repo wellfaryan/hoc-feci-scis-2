@@ -28,9 +28,6 @@ def _fit_predict(hist, cal, horizon, start, end, window=90, shrink=10):
     if h.empty: raise ValueError('No eligible series')
     # Only fill dates after first observation; assumes complete daily extract.
     first = h.groupby(KEY,as_index=False).date.min().rename(columns={'date':'first'})
-    grid = first.merge(pd.DataFrame({'date':pd.date_range(h.date.min(),last)}),how='cross')
-    h = grid.loc[grid.date>=grid['first']].drop(columns='first').merge(h,on=KEY+['date'],how='left')
-    h.total_order = h.total_order.fillna(0)
     h = _calendar(h,cal,start,end)
     normal = h[h.Calendar_Tag.eq('Normal Day') & h.Seasonal_Phase.eq(REG)]
     recent = normal[normal.date>last-pd.Timedelta(days=window)]
@@ -85,8 +82,8 @@ def _fit_predict(hist, cal, horizon, start, end, window=90, shrink=10):
     return out,cold,ps.to_dict(),pe.to_dict(),pooled
 
 def metrics(d):
-    a=d.Actual.to_numpy(); p=d.Pred.to_numpy(); den=a.sum(); nz=a>0
-    return {'WAPE_Pct':100*np.abs(a-p).sum()/den if den else np.nan,'MAPE_Pct':100*np.mean(np.abs(a[nz]-p[nz])/a[nz]) if nz.any() else np.nan,'Bias_Pct':100*(p-a).sum()/den if den else np.nan}
+    from src.business_logic.accuracy_metrics import metrics as score
+    return score(d)
 
 def compare_backtest(hist,cal,start,end,window=90,folds=6,days=28,training_window='24-Month Recency Weighted',recency_weight=3.0):
     hist=hist.copy(); hist.date=pd.to_datetime(hist.date).dt.normalize(); last=hist.date.max(); frames=[]
@@ -96,12 +93,14 @@ def compare_backtest(hist,cal,start,end,window=90,folds=6,days=28,training_windo
         old=generate_baseline_and_seasonal_forecast(train,cal,horizon_days=days,payday_start=start,payday_end=end,training_window=training_window,recency_weight=recency_weight).daily_forecast
         new,*_= _fit_predict(train,cal,days,start,end,window)
         actual=test.groupby(['date']+KEY,as_index=False).total_order.sum(); actual.columns=OUTKEY+['Actual']
-        # Same forecastable keys and dates for both models; exclude globally absent extract dates.
-        common=old[OUTKEY+['Total_Forecast_Orders']].merge(new[OUTKEY+['Seasonal_Phase','Calendar_Tag','Total_Forecast_Orders']],on=OUTKEY,suffixes=('_old','_new'))
-        common=common[common.Date.isin(actual.Date)].merge(actual,on=OUTKEY,how='left'); common.Actual=common.Actual.fillna(0)
-        common['Fold']=k
-        for name in ['old','new']:
-            q=common.rename(columns={'Total_Forecast_Orders_'+name:'Pred'}).copy(); q['Model']=name; frames.append(q)
+        from src.business_logic.backtesting_engine import align_predictions
+        for name, pred in [('old', old), ('new', new)]:
+            q = align_predictions(actual, pred)
+            q['Fold'] = k
+            q['Model'] = name
+            q['Seasonal_Phase'], _ = map_ramadan_phases(q.Date, cal)
+            q['Calendar_Tag'] = classify_gregorian_tag(q.Date, start, end)
+            frames.append(q)
     if not frames: raise ValueError('Insufficient history for backtest')
     return pd.concat(frames,ignore_index=True)
 

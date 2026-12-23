@@ -1,0 +1,8 @@
+-r requirements.txt
+# Optional TimesFM 2.5 PyTorch Inference Dependencies (CPU-compatible)
+torch>=2.2.0,<3.0.0
+huggingface-hub>=0.23.0,<1.0.0
+safetensors>=0.4.3,<1.0.0
+einops>=0.7.0,<1.0.0
+
+timesfm @ git+https://github.com/google-research/timesfm.git

@@ -258,10 +258,17 @@ def render_tab_forecasting() -> None:
         )
         st.dataframe(get_advisory_market_benchmarks(), width="stretch")
 
+    from src.services.forecast_registry import signature, metadata
     with st.expander("Calibrated Candidate — independent backtest"):
         from src.business_logic.calibrated_forecaster import run_candidate, metrics
         window = st.selectbox("Candidate normal-day window", [60, 90, 120], index=1)
-        st.caption("Candidate assumes missing rows after launch are zero on complete extract dates. Existing engine remains unchanged.")
+        config = dict(horizon=int(horizon_days), payday_start=int(payday_start), payday_end=int(payday_end), engine=engine_mode, window=window, training_window=training_window, recency=float(recency_weight), calendar_hash=signature(edited_cal), batch=bool(batch_by_warehouse), context=int(timesfm_context_length), timesfm_batch=int(timesfm_batch_size), rolling=bool(run_rolling_backtest))
+        sig = signature(config)
+        if st.session_state.get("phase02_config_signature") != sig:
+            _clear_forecast_results()
+            st.session_state.pop("forecast_metadata", None)
+            st.session_state["phase02_config_signature"] = sig
+        st.caption("Candidate uses observed rows only. Missing actuals are not assumed zero. Scores are experimental.")
         if st.button("Run Candidate & Compare (6 x 28 days)"):
             with st.spinner("Running independent holdout folds..."):
                 try:
@@ -308,6 +315,7 @@ def render_tab_forecasting() -> None:
             for key in ("final_forecast_df", "applied_scenarios_df", "manpower_plan_df", "cogs_dict", "courier_alloc_df"):
                 st.session_state.pop(key, None)
             st.session_state["forecast_output"] = res
+            st.session_state["forecast_metadata"] = metadata(df_active, config, res.engine_used)
 
     res = st.session_state.get("forecast_output")
     if res is not None:
@@ -327,8 +335,8 @@ def render_tab_forecasting() -> None:
                 )
 
         k1, k2, k3 = st.columns(3)
-        k1.metric("Backtest Overall WAPE", f"{res.overall_wape:.2f}%")
-        k2.metric("Backtest Overall MAPE", f"{res.overall_mape:.2f}%")
+        k1.metric("Reported WAPE (see validation status)", f"{res.overall_wape:.2f}%")
+        k2.metric("Reported MAPE (see validation status)", f"{res.overall_mape:.2f}%")
         k3.metric("Cold-Start Pairs (<30 Days, BR-05)", f"{len(res.cold_start_pairs)}")
 
         if res.cold_start_pairs:

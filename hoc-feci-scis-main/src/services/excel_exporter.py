@@ -17,6 +17,7 @@ def build_7_tab_excel_workbook(
     cogs_params_df: pd.DataFrame,
     wape: float,
     mape: float,
+    run_metadata: dict | None = None,
 ) -> bytes:
     """Export formatted 7-tab .xlsx workbook per FEAT-005."""
     output = BytesIO()
@@ -108,6 +109,8 @@ def build_7_tab_excel_workbook(
             ("SECTION 4: MANPOWER MASTER PARAMETERS", manpower_params_df),
             ("SECTION 5: 5-COMPONENT COGS RATES (IDR / ORDER)", cogs_params_df),
         ]
+        if run_metadata:
+            sections.append(("SECTION 6: FORECAST RUN METADATA", pd.DataFrame(list(run_metadata.items()), columns=["Field", "Value"])))
         for title, sec_df in sections:
             pd.DataFrame({title: []}).to_excel(
                 writer, sheet_name=sheet7, startrow=row_cursor, index=False

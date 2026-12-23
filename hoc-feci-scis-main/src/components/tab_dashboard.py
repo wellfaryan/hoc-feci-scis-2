@@ -80,7 +80,8 @@ def render_tab_dashboard() -> None:
         manpower_params_df=st.session_state.get("manpower_params_df", pd.DataFrame()),
         cogs_params_df=st.session_state.get("cogs_params_df", pd.DataFrame()),
         wape=forecast_out.overall_wape if forecast_out else 0.0,
-        mape=forecast_out.overall_mape if forecast_out else 0.0,
+        mape=forecast_out.overall_mape if forecast_out else float("nan"),
+        run_metadata=st.session_state.get("forecast_metadata"),
     )
 
     st.download_button(

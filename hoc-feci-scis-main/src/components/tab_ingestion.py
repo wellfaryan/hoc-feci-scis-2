@@ -130,6 +130,18 @@ def render_tab_ingestion() -> None:
         st.info("Awaiting historical dataset upload or sample data load to proceed.")
         return
 
+    from src.business_logic.data_quality import readiness
+    from src.business_logic.customer_mapping import apply_mapping
+    from src.services.forecast_registry import signature
+    st.markdown("### Data readiness (observed dates, not confirmed completeness)")
+    st.dataframe(readiness(hist_df))
+    mapping = st.file_uploader("Approved alias mapping CSV (optional)", type=["csv"], key="alias_mapping")
+    if mapping is not None:
+        try:
+            hist_df, unmatched = apply_mapping(hist_df, pd.read_csv(mapping))
+            st.dataframe(unmatched)
+        except ValueError as exc:
+            st.error(str(exc)); st.stop()
     # Sync Brand x Warehouse Governance (BR-10)
     synced_status = sync_brand_warehouse_status(
         hist_df=hist_df,
@@ -157,6 +169,11 @@ def render_tab_ingestion() -> None:
 
     df_active, df_non_active = partition_active_non_active(hist_df, edited_status)
     non_active_audit = compute_non_active_audit_log(hist_df, edited_status)
+    sig = signature(df_active, edited_status)
+    if st.session_state.get("phase02_data_signature") != sig:
+        for key in ("candidate_result", "forecast_output", "final_forecast_df", "applied_scenarios_df", "manpower_plan_df", "cogs_dict", "courier_alloc_df", "forecast_metadata"):
+            st.session_state.pop(key, None)
+        st.session_state["phase02_data_signature"] = sig
     st.session_state["df_active"] = df_active
     st.session_state["df_non_active"] = df_non_active
     st.session_state["non_active_audit_df"] = non_active_audit
