@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from src.components.tab_accuracy import render_tab_accuracy
 from src.components.tab_dashboard import render_tab_dashboard
 from src.components.tab_forecasting import render_tab_forecasting
 from src.components.tab_ingestion import render_tab_ingestion
@@ -29,13 +30,14 @@ def main() -> None:
         "5-Component COGS / Courier Calculator"
     )
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
         [
             "1. Data & Governance",
             "2. Baseline & Ramadan Engine",
             "3. Campaign & New Client Simulator",
             "4. Manpower, COGS & Courier",
             "5. Executive Dashboard & Export",
+            "6. Accuracy Lab",
         ]
     )
 
@@ -58,6 +60,9 @@ def main() -> None:
     with tab5:
         with track_performance("tab_dashboard"):
             render_tab_dashboard()
+
+    with tab6:
+        render_tab_accuracy()
 
 
 if __name__ == "__main__":
