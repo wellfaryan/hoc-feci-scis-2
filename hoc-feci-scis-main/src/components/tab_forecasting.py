@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import pandas as pd
+import math
+from importlib.util import find_spec
 import streamlit as st
 
 from src.business_logic.forecaster import generate_baseline_and_seasonal_forecast
@@ -200,11 +202,17 @@ def render_tab_forecasting() -> None:
 
         st.markdown("---")
         e1, e2, e3 = st.columns(3)
+        timesfm_available = all(find_spec(name) is not None for name in ("torch", "timesfm", "huggingface_hub"))
+        available_engines = FORECAST_ENGINES if timesfm_available else ["Existing Engine (Default)", "Calibrated Candidate"]
+        if not timesfm_available:
+            st.caption("TimesFM unavailable: optional dependencies are not installed. Lightweight engines remain available.")
         engine_mode = e1.selectbox(
             "Forecasting Engine Mode",
-            options=FORECAST_ENGINES,
-            index=FORECAST_ENGINES.index(DEFAULT_FORECAST_ENGINE),
+            options=available_engines,
+            index=available_engines.index(DEFAULT_FORECAST_ENGINE),
+            key="phase02_hotfix_engine",
             help=(
+                "Calibrated Candidate: Lightweight calibrated forecast. "
                 "Existing Engine (Default): Authoritative statistical + Ridge baseline. "
                 "Model Comparison (Shadow Mode): Keeps Existing Engine authoritative while running TimesFM 2.5 in shadow. "
                 "TimesFM 2.5: Uses TimesFM 2.5 deseasonalized baseline with automatic fallback."
@@ -259,11 +267,12 @@ def render_tab_forecasting() -> None:
         st.dataframe(get_advisory_market_benchmarks(), width="stretch")
 
     from src.services.forecast_registry import signature, metadata
+    from src.services.forecast_state import publish_forecast
     with st.expander("Calibrated Candidate — independent backtest"):
         from src.business_logic.calibrated_forecaster import run_candidate, metrics
         window = st.selectbox("Candidate normal-day window", [60, 90, 120], index=1)
         config = dict(horizon=int(horizon_days), payday_start=int(payday_start), payday_end=int(payday_end), engine=engine_mode, window=window, training_window=training_window, recency=float(recency_weight), calendar_hash=signature(edited_cal), batch=bool(batch_by_warehouse), context=int(timesfm_context_length), timesfm_batch=int(timesfm_batch_size), rolling=bool(run_rolling_backtest))
-        sig = signature(config)
+        sig = signature(config, df_active)
         if st.session_state.get("phase02_config_signature") != sig:
             _clear_forecast_results()
             st.session_state.pop("forecast_metadata", None)
@@ -284,7 +293,12 @@ def render_tab_forecasting() -> None:
             st.dataframe(pd.DataFrame([{"Model": k[0], "Phase": k[1], "Tag": k[2], **metrics(g)} for k,g in bt.groupby(["Model", "Seasonal_Phase", "Calendar_Tag"])]))
             st.dataframe(cells)
             st.download_button("Download candidate forecast", candidate.daily_forecast.to_csv(index=False), "candidate_forecast.csv", "text/csv")
-            st.caption("Candidate is diagnostic only; no automatic replacement of downstream forecast.")
+            st.caption("Independent comparison does not change the active forecast until published.")
+            if st.button("Use Candidate as Active Forecast", key="publish_candidate", type="primary"):
+                meta = metadata(df_active, {**config, "engine": "Calibrated Candidate"}, candidate.engine_used)
+                meta["calculation_version"] = "V3"
+                publish_forecast(st.session_state, candidate, meta)
+                st.success("Candidate published. Downstream modules will refresh below.")
 
     if st.button("Run Baseline & Seasonal Forecast Engine", type="primary"):
         with st.spinner("Running forecasting pipeline on active entities..."):
@@ -312,10 +326,9 @@ def render_tab_forecasting() -> None:
             except ValueError as exc:
                 st.error(str(exc))
                 return
-            for key in ("final_forecast_df", "applied_scenarios_df", "manpower_plan_df", "cogs_dict", "courier_alloc_df"):
-                st.session_state.pop(key, None)
-            st.session_state["forecast_output"] = res
-            st.session_state["forecast_metadata"] = metadata(df_active, config, res.engine_used)
+            meta = metadata(df_active, config, res.engine_used)
+            meta["calculation_version"] = "V3" if res.engine_used == "Calibrated Candidate" else "Existing / other"
+            publish_forecast(st.session_state, res, meta)
 
     res = st.session_state.get("forecast_output")
     if res is not None:
@@ -335,8 +348,14 @@ def render_tab_forecasting() -> None:
                 )
 
         k1, k2, k3 = st.columns(3)
-        k1.metric("Reported WAPE (see validation status)", f"{res.overall_wape:.2f}%")
-        k2.metric("Reported MAPE (see validation status)", f"{res.overall_mape:.2f}%")
+        st.caption(f"Active forecast engine: {res.engine_used} | Run ID: {st.session_state.get('forecast_metadata', {}).get('run_id', 'N/A')}")
+        st.download_button("Download active forecast CSV", res.daily_forecast.to_csv(index=False), "active_forecast.csv", "text/csv")
+        def format_accuracy(value):
+            return f"{value:.2f}%" if value is not None and math.isfinite(value) else "N/A"
+        k1.metric("Reported WAPE (see validation status)", format_accuracy(res.overall_wape))
+        k2.metric("Reported MAPE (see validation status)", format_accuracy(res.overall_mape))
+        if any(v is None or not math.isfinite(v) for v in (res.overall_wape, res.overall_mape)):
+            st.info("Out-of-sample accuracy is not available for this run. Use Accuracy Lab for development backtesting.")
         k3.metric("Cold-Start Pairs (<30 Days, BR-05)", f"{len(res.cold_start_pairs)}")
 
         if res.cold_start_pairs:

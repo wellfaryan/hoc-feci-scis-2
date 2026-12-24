@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
+from src.services.forecast_state import active_run_id
 
 from src.business_logic.scenarios import apply_scenarios_with_governance, parse_channel_split
 from src.config.settings import DEFAULT_PAYDAY_END, DEFAULT_PAYDAY_START, SCENARIO_TYPES
@@ -11,7 +12,7 @@ def render_tab_scenarios() -> None:
     st.subheader("3. Ad-Hoc Campaign & New Client Scenario Simulator")
 
     forecast_out = st.session_state.get("forecast_output")
-    if forecast_out is None:
+    if forecast_out is None or not active_run_id(st.session_state):
         st.warning("Please run the Baseline & Seasonal Forecast Engine in Tab 2 first.")
         return
 
@@ -103,6 +104,7 @@ def render_tab_scenarios() -> None:
         st.warning(w)
 
     st.session_state["final_forecast_df"] = exec_res.forecast_df
+    st.session_state["final_forecast_run_id"] = active_run_id(st.session_state)
     st.session_state["applied_scenarios_df"] = exec_res.applied_scenarios
     st.metric(
         "Total Combined Forecast Orders (Active Entities)",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
+from src.services.forecast_state import synchronized, active_run_id
 
 from src.business_logic.calculators import (
     allocate_courier_service,
@@ -14,7 +15,7 @@ def render_tab_operations() -> None:
     st.subheader("4. Manpower Line Capacity, 5-Component COGS & Courier Allocation")
 
     final_df = st.session_state.get("final_forecast_df")
-    if final_df is None or final_df.empty:
+    if not synchronized(st.session_state) or final_df is None or final_df.empty:
         st.warning("Please generate a forecast in Tabs 2 & 3 first.")
         return
 
@@ -103,4 +104,5 @@ def render_tab_operations() -> None:
         scenarios_df=st.session_state.get("scenarios_df"),
     )
     st.session_state["courier_alloc_df"] = courier_df
+    st.session_state["operations_run_id"] = active_run_id(st.session_state)
     st.dataframe(courier_df, use_container_width=True)
