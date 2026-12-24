@@ -2,6 +2,7 @@
 from dataclasses import replace
 from src.business_logic.ramadan_demand_curve import apply_dynamic_curve
 from src.business_logic.adaptive_calibration import apply_recent_calibration
+from src.business_logic.annual_growth import apply_annual_growth
 import numpy as np
 import pandas as pd
 from src.business_logic.calendar_engine import classify_gregorian_tag, map_ramadan_phases
@@ -79,7 +80,8 @@ def _fit_predict(hist, cal, horizon, start, end, window=90, shrink=10):
     f['event_mult']=f.event_mult.clip(lower=1e-6)
     f = apply_dynamic_curve(h, f, cal)
     f = apply_recent_calibration(h, f, KEY, last)
-    f['base'] = f.base * f.growth
+    f = apply_annual_growth(h, f, KEY, last)
+    f['base'] = f.base * f.growth * f.annual_growth_factor
     f['seasonal_index']=f.joint/f.event_mult*f.curve*(1+f.adj).clip(lower=0)
     f=f.rename(columns={'date':'Date'})
     cols=OUTKEY+['Seasonal_Phase','Calendar_Tag','Baseline_Orders','Seasonal_Uplift','Campaign_Uplift','New_Client_Orders','Total_Forecast_Orders']
